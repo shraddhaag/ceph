@@ -646,6 +646,18 @@ ScrubDigestUpdate::ifut<> ScrubDigestUpdate::run(PG &pg)
     DEBUGDPP("set omap_digest=0x{:x} on {}", pg, *omap_digest, oid);
   }
 
+  osd_op_params_t osd_op_p;
+  osd_op_p.at_version = pg.get_next_version();
+  osd_op_p.mtime = ceph_clock_now();
+
+  // Set the new version before oi is encoded (as PrimaryLogPG::finish_ctx()
+  // does): the stored object_info must carry the version of the log entry.
+  // A PG that reloads the object would otherwise see the old version and
+  // push it to a peer whose missing set needs the new one.
+  eversion_t prior_version = oi.version;
+  oi.prior_version = prior_version;
+  oi.version = osd_op_p.at_version;
+
   // Build the transaction: write updated OI_ATTR
   ceph::os::Transaction txn;
   {
@@ -659,14 +671,6 @@ ScrubDigestUpdate::ifut<> ScrubDigestUpdate::run(PG &pg)
   }
 
   // Build MODIFY log entry (mirrors PrimaryLogScrub::submit_digest_fixes)
-  osd_op_params_t osd_op_p;
-  osd_op_p.at_version = pg.get_next_version();
-  osd_op_p.mtime = ceph_clock_now();
-
-  eversion_t prior_version = oi.version;
-  oi.prior_version = prior_version;
-  oi.version = osd_op_p.at_version;
-
   std::vector<pg_log_entry_t> log_entries;
   log_entries.emplace_back(
     pg_log_entry_t::MODIFY,
